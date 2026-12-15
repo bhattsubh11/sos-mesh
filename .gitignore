@@ -1,0 +1,33 @@
+# Gradle / build output
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Machine-specific (contains your SDK path) - never commit
+local.properties
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+.navigation/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Secrets and signing keys - NEVER commit these
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+.env
+secrets.properties
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# APKs / bundles
+*.apk
+*.aab
+*.ap_
+*.dex

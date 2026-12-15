@@ -1,0 +1,4 @@
+<resources>
+    <!-- Only the window frame (before Compose draws) uses this XML theme; the real look is in Theme.kt. -->
+    <style name="Theme.SosMesh" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

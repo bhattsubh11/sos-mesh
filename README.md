@@ -1,0 +1,31 @@
+# sos-mesh
+
+A women's-safety SOS Android app that keeps working without internet. Press a big red button and your
+trusted contacts get an SMS with your GPS location. Later versions will alert nearby phones directly
+(Google Nearby Connections), with no network at all.
+
+Built with Kotlin, Jetpack Compose (Material 3), a single Activity, minSdk 26.
+
+## Status (demo, 7-day plan)
+- [x] Day 1 - project skeleton, red SOS button (no behaviour yet)
+- [ ] Day 2 - trusted contacts (DataStore)
+- [ ] Day 3 - location permission + GPS + Maps link
+- [ ] Day 4 - 5s countdown, cancel, send SMS
+- [ ] Day 5 - sent-status check, retry every 30s
+- [ ] Day 6 - SosPacket binary format + tests
+- [ ] Day 7 - (stretch) Nearby Connections offline alert
+
+## How to build
+Requirements: Android Studio (2025.2+), Android SDK platform 36, a phone with USB debugging on.
+
+1. Open this folder in Android Studio and let Gradle sync, **or** use the command line.
+2. Command line (Windows, using Android Studio's bundled JDK):
+   ```
+   set JAVA_HOME=C:\Program Files\Android\Android Studio\jbr
+   gradlew.bat assembleDebug
+   gradlew.bat installDebug      (phone connected)
+   ```
+3. Create `local.properties` with `sdk.dir=<your Android SDK path>` if Android Studio did not.
+
+## License
+Apache 2.0 - see [LICENSE](LICENSE). Security notes: [SECURITY.md](SECURITY.md).
