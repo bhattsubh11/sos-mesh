@@ -1,6 +1,6 @@
 # Architecture (MVVM)
 
-Last updated: 2026-12-16 (after Day 2, Cycle 1)
+Last updated: 2026-12-16 (Day 2 built: contacts, phone import, UI design; commit 0be0a1a)
 
 ## Layers: each layer only talks to the one below it
 ```
@@ -14,21 +14,26 @@ View (Compose screens)  ->  ViewModel (UI state + actions)  ->  Repository (data
 ## Files
 | Path (under `app/src/main/java/com/sosmesh/app/`) | Layer | Job | Status |
 |---|---|---|---|
-| `MainActivity.kt` | View host | Single Activity; sets Compose content (currently the Day 1 demo screen) | built |
-| `ui/theme/Theme.kt` | View | Material 3 theme, fixed red/light colours | built |
+| `MainActivity.kt` | View host | Single Activity; edge-to-edge, creates the ViewModel, switches between the two screens | built |
+| `ui/SosScreen.kt` | View | Home: red SOS button (demo only), contact chip, no-contacts warning | built |
+| `ui/ContactsScreen.kt` | View | Import button, error banner, contact cards, empty state | built |
+| `ui/PickPhoneNumberContract.kt` | View (system glue) | Opens Android's picker on phone numbers, returns the chosen Uri | built |
+| `ui/ContactsViewModel.kt` | ViewModel | Saves a picked contact (validate, no duplicates), remove, dismiss error | built |
+| `ui/ContactsUiState.kt` | ViewModel | What the screens draw: contacts, isLoaded, importError | built |
+| `ui/theme/Color.kt`, `Type.kt`, `Theme.kt` | View | Design colours, bundled fonts, shapes | built |
 | `data/Contact.kt` | Model | Data class: name, phone, unique id | built |
 | `data/ContactsJson.kt` | Model | List<Contact> <-> JSON string; corrupted data gives empty list | built |
 | `data/ContactsRepository.kt` | Repository | DataStore storage: `contacts` Flow, `add`, `remove`, `getAll` | built |
-| `ui/ContactsViewModel.kt` | ViewModel | Contacts UI state, add/remove, validation | planned (Cycle 2) |
-| `ui/ContactsScreen.kt` | View | Add/remove contacts UI | planned (Cycle 3) |
-| `ui/SosScreen.kt`, `ui/SosViewModel.kt` | View/ViewModel | SOS button, countdown, cancel, send state machine | planned (Day 4) |
+| `data/PhoneContactReader.kt` | System wrapper | Reads name + number of the one picked contact | built |
+| `util/ContactValidator.kt` | Util | Phone/name rules and number clean-up | built |
+| `ui/SosViewModel.kt` | ViewModel | Countdown, cancel, send state machine | planned (Day 4) |
 | `location/LocationProvider.kt` | System wrapper | FusedLocationProviderClient | planned (Day 3) |
 | `sms/SmsSender.kt`, `sms/SmsRetryPolicy.kt` | System wrapper / logic | SmsManager + 30 s retry | planned (Day 4-5) |
 | `util/MapsLink.kt` | Util | Builds the Google Maps link | planned (Day 3) |
 | `packet/SosPacket.kt` | Model | 22-byte binary packet, future sealed payload slot | planned (Day 6) |
 | `nearby/NearbySos.kt` | System wrapper | Nearby Connections (stretch) | planned (Day 7) |
 
-Tests (`app/src/test/...`): `ContactsRepositoryTest.kt` (6 tests, uses an in-memory fake DataStore).
+Tests (`app/src/test/...`, 20 total): `ContactValidatorTest` (6), `ContactsRepositoryTest` (6), `ContactsViewModelTest` (8), shared `FakeDataStore`.
 
 ## Key decisions (with why)
 - **Package `com.sosmesh.app`, minSdk 26, compile/target SDK 36.**
@@ -38,6 +43,9 @@ Tests (`app/src/test/...`): `ContactsRepositoryTest.kt` (6 tests, uses an in-mem
 - **Fake DataStore in unit tests**: real file DataStore fails its temp-file rename on Windows (looks like "multiple instances" but is a file-lock quirk). Real persistence is verified on a device.
 - **Fixed light colour scheme**, no dynamic colour: predictable high contrast in an emergency.
 - **Builds use Android Studio's bundled JDK** (`JAVA_HOME=C:\Program Files\Android\Android Studio\jbr`), not the JDK 25 on PATH.
+- **Contacts come only from the system picker** (manual typing removed at the user's request): no typos, no `READ_CONTACTS` permission. Cost: no renaming in the app, and a number must be in the phone's contacts first.
+- **Simple enum navigation** in `MainActivity`, no navigation library: easy to follow for two screens.
+- **Never show a status we have not checked** (no "GPS ready" chip until Day 3).
 - **SMS stays behind one `SmsSender` class**: Google Play restricts SEND_SMS, so it may need swapping for a Play release.
 
 ## Out of scope (do not block later)

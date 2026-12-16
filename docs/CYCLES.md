@@ -12,19 +12,29 @@ and run, then the user confirms before the next one. Update this file with the `
   - Two emulators started at once; the stuck one (`offline`) blocked "Waiting for all target devices to come online". Close the stuck one.
   - Android Studio's Run config can go stale after a Gradle sync ("SOS-mesh" entry, greyed Run). Fix: Edit Configurations -> + Android App -> module `sos-mesh.app`; or install with `gradlew installDebug`.
 
-## Day 2: Trusted contacts (MVVM, 3 cycles)
-### Cycle 1: Model layer: DONE 2026-12-16 (not yet committed)
-- **Built:** `Contact`, `ContactsJson`, `ContactsRepository` (DataStore), `ContactsRepositoryTest` (6 tests pass).
-- **Concepts learned:** data class; `suspend` (work that may take time without freezing the screen); `Flow` (stream that re-emits when data changes); constructor injection so tests can swap in a fake.
-- **How to verify:** `gradlew testDebugUnitTest` or run the test class in Android Studio: 6 green. Nothing visible on the phone yet (no UI by design).
-- **Gotchas / errors hit:** file-based DataStore test failed on Windows ("multiple instances" message is misleading, it is a rename/file-lock issue); replaced with an in-memory `FakeDataStore` in the test.
-- Phone connected over Wi-Fi debugging (Motorola Edge 60 Pro); app installed and launches there.
+## Day 2: Trusted contacts (MVVM): BUILT 2026-12-16 (commit 0be0a1a)
+Tests pass (20) and the app installs on the phone. The full on-phone checklist has not been reported back yet.
 
-### Cycle 2: ViewModel: PLANNED
-- `ContactsViewModel` + `ContactsUiState`, `addContact` / `removeContact`, validation (non-empty name; phone digits, `+`, spaces), unit tests. Concepts: ViewModel, `StateFlow`, why state lives outside the UI.
+### Storage, ViewModel, screen (3 cycles)
+- **Built:** `Contact`, `ContactsJson`, `ContactsRepository`, `ContactValidator`, `ContactsViewModel` + `ContactsUiState`, `ContactsScreen`, navigation to and from the home screen.
+- **Concepts learned:** `suspend` and `Flow`; `StateFlow` (state goes down, actions go up); state hoisting; `LazyColumn`; `rememberSaveable` and `BackHandler`.
 
-### Cycle 3: View + navigation: PLANNED
-- `ContactsScreen` (LazyColumn, add form), simple state-based navigation SOS <-> Contacts, wired in `MainActivity`. Verify on phone: add a contact, force-close, reopen, it is still there. Concepts: `LazyColumn`, state hoisting, `collectAsState`.
+### Import from phone contacts (3 cycles)
+- **Built:** `PhoneContactReader`, `PickPhoneNumberContract`, import button. Manual add form removed afterwards, so a picked contact saves directly.
+- **Concepts learned:** Activity Result API; `ContentResolver`, `Uri`, `Cursor`; a picker gives a temporary grant, so no permission is needed.
+
+### UI design applied (home + contacts)
+- **Built:** theme colours and shapes, bundled Overpass / Source Sans 3 fonts, vector icons, restyled screens from `UI design/`.
+- **Concepts learned:** Material theme slots; variable fonts; edge-to-edge and safe-area padding.
+
+### How to verify
+`gradlew testDebugUnitTest` (20 pass). On the phone: import a contact; import it again (error); press Back in the picker (no change); remove all (warning + empty state); force-close and reopen (contacts stay).
+
+### Gotchas / errors hit
+- File-based DataStore fails in Windows unit tests (file lock, misleading "multiple instances" message): use `FakeDataStore`.
+- Test library download failed once (network); version also had to match the app's coroutines 1.9.0.
+- Wi-Fi pairing failed; the Windows network profile was Public (likely cause). USB debugging worked.
+- `installDebug` says "No connected devices" when the phone drops off adb.
 
 ## Days 3-7: PLANNED
 3 permissions + GPS + `MapsLink` | 4 countdown/cancel/SMS | 5 sent-status check + 30 s retry | 6 `SosPacket` + tests + polish | 7 (stretch) Nearby Connections. Details in the approved plan.

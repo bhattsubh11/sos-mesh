@@ -8,7 +8,7 @@ Built with Kotlin, Jetpack Compose (Material 3), a single Activity, minSdk 26.
 
 ## Status (demo, 7-day plan)
 - [x] Day 1 - project skeleton, red SOS button (no behaviour yet)
-- [ ] Day 2 - trusted contacts (DataStore)
+- [ ] Day 2 - trusted contacts, imported from the phone (built, on-phone check pending)
 - [ ] Day 3 - location permission + GPS + Maps link
 - [ ] Day 4 - 5s countdown, cancel, send SMS
 - [ ] Day 5 - sent-status check, retry every 30s
