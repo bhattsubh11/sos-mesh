@@ -1,6 +1,6 @@
 # Architecture (MVVM)
 
-Last updated: 2026-12-16 (Day 2 built: contacts, phone import, UI design; commit 0be0a1a)
+Last updated: 2026-12-16 (Day 3 built: location; commit e3b3c99). Later ideas: `FUTURE_DESIGN.md`.
 
 ## Layers: each layer only talks to the one below it
 ```
@@ -26,14 +26,18 @@ View (Compose screens)  ->  ViewModel (UI state + actions)  ->  Repository (data
 | `data/ContactsRepository.kt` | Repository | DataStore storage: `contacts` Flow, `add`, `remove`, `getAll` | built |
 | `data/PhoneContactReader.kt` | System wrapper | Reads name + number of the one picked contact | built |
 | `util/ContactValidator.kt` | Util | Phone/name rules and number clean-up | built |
+| `ui/LocationViewModel.kt` | ViewModel | Location status: permission needed, off, searching, ready, unavailable | built |
+| `ui/PermissionScreen.kt` | View | First-launch location permission, denied path | built |
+| `location/LocationProvider.kt` | Model / interface | `LocationFix`, what a provider must do, 5-minute age rule | built |
+| `location/FusedLocationProvider.kt` | System wrapper | Google fused location, 10 s limit, recent last-known fallback | built |
+| `util/MapsLink.kt` | Util | Builds the Google Maps link (always dot decimals) | built |
+| `util/Permissions.kt` | Util | Location permission list and check | built |
 | `ui/SosViewModel.kt` | ViewModel | Countdown, cancel, send state machine | planned (Day 4) |
-| `location/LocationProvider.kt` | System wrapper | FusedLocationProviderClient | planned (Day 3) |
 | `sms/SmsSender.kt`, `sms/SmsRetryPolicy.kt` | System wrapper / logic | SmsManager + 30 s retry | planned (Day 4-5) |
-| `util/MapsLink.kt` | Util | Builds the Google Maps link | planned (Day 3) |
 | `packet/SosPacket.kt` | Model | 22-byte binary packet, future sealed payload slot | planned (Day 6) |
 | `nearby/NearbySos.kt` | System wrapper | Nearby Connections (stretch) | planned (Day 7) |
 
-Tests (`app/src/test/...`, 20 total): `ContactValidatorTest` (6), `ContactsRepositoryTest` (6), `ContactsViewModelTest` (8), shared `FakeDataStore`.
+Tests (`app/src/test/...`, 31 total): `ContactValidatorTest` (6), `ContactsRepositoryTest` (6), `ContactsViewModelTest` (8), `LocationViewModelTest` (6), `MapsLinkTest` (5), shared `FakeDataStore`.
 
 ## Key decisions (with why)
 - **Package `com.sosmesh.app`, minSdk 26, compile/target SDK 36.**
@@ -45,7 +49,7 @@ Tests (`app/src/test/...`, 20 total): `ContactValidatorTest` (6), `ContactsRepos
 - **Builds use Android Studio's bundled JDK** (`JAVA_HOME=C:\Program Files\Android\Android Studio\jbr`), not the JDK 25 on PATH.
 - **Contacts come only from the system picker** (manual typing removed at the user's request): no typos, no `READ_CONTACTS` permission. Cost: no renaming in the app, and a number must be in the phone's contacts first.
 - **Simple enum navigation** in `MainActivity`, no navigation library: easy to follow for two screens.
-- **Never show a status we have not checked** (no "GPS ready" chip until Day 3).
+- **Never show a status we have not checked**: "GPS ready" appears only with a fresh fix.
 - **SMS stays behind one `SmsSender` class**: Google Play restricts SEND_SMS, so it may need swapping for a Play release.
 
 ## Out of scope (do not block later)
@@ -54,5 +58,5 @@ Background/foreground service, Firebase/server, multi-hop mesh, carrier mode, en
 ## UI design reference
 Stitch screens live in `UI design/`. Open the matching HTML before building a screen; rebuild it in Compose.
 - Done: theme (`ui/theme/`), home (ready / not ready), trusted contacts (list / empty / error).
-- Later: permissions setup and location not available (Day 3); countdown, sending, sent (Days 4-5); nearby alert (Day 7).
+- Done on Day 3: permissions setup (location only). Later: location not available (Day 4); countdown, sending, sent (Days 4-5); nearby alert (Day 7).
 - Fonts Overpass and Source Sans 3 are bundled in `res/font` (SIL OFL, licences in `assets/licenses`).

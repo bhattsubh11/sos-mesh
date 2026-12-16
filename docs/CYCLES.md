@@ -36,5 +36,12 @@ Tests pass (20) and the app installs on the phone. The full on-phone checklist h
 - Wi-Fi pairing failed; the Windows network profile was Public (likely cause). USB debugging worked.
 - `installDebug` says "No connected devices" when the phone drops off adb.
 
-## Days 3-7: PLANNED
-3 permissions + GPS + `MapsLink` | 4 countdown/cancel/SMS | 5 sent-status check + 30 s retry | 6 `SosPacket` + tests + polish | 7 (stretch) Nearby Connections. Details in the approved plan.
+## Day 3: Location (MVVM, 3 cycles): BUILT 2026-12-16 (commit e3b3c99)
+31 tests pass and the app installs. The on-phone location checks have not been reported back yet.
+- **Built:** `MapsLink`, `LocationProvider` / `FusedLocationProvider`, `LocationViewModel`, `PermissionScreen`, location chip on home, temporary "Show my location in Maps". Home matched to the design.
+- **Concepts learned:** runtime permissions and the "denied" path; sealed types for every state; interfaces so tests can fake the GPS; `LifecycleResumeEffect`.
+- **How to verify:** allow location (chip turns "GPS ready", Maps shows the right spot); turn phone location off; revoke permission and use "Continue without location".
+- **Gotchas / errors hit:** Studio showed "unsupported binary format" and false red errors because the project used a newer Kotlin than Studio's bundled 2.1.21; set Kotlin to 2.1.21.
+
+## Days 4-7: PLANNED
+4 countdown/cancel/SMS | 5 sent-status check + 30 s retry | 6 `SosPacket` + tests + polish | 7 (stretch) Nearby Connections. Details in the approved plan. Later ideas: `FUTURE_DESIGN.md`.
