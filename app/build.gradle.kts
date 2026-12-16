@@ -45,6 +45,12 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
 
+    implementation(libs.androidx.datastore.preferences) // tiny local key-value storage for contacts
+
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.org.json)
+
     // The BOM chooses matching versions for every Compose library below.
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

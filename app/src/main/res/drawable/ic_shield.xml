@@ -1,0 +1,8 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Colour is replaced at runtime by Compose's Icon(tint = ...). -->
+    <path android:fillColor="#000000" android:pathData="M12,1L3,5v6c0,5.550 3.840,10.740 9,12 5.160,-1.260 9,-6.450 9,-12V5l-9,-4z" />
+</vector>
