@@ -37,7 +37,7 @@ Tests (`app/src/test/...`, 20 total): `ContactValidatorTest` (6), `ContactsRepos
 
 ## Key decisions (with why)
 - **Package `com.sosmesh.app`, minSdk 26, compile/target SDK 36.**
-- **AGP 8.13.2 + Gradle 8.13 + Kotlin 2.4.21; Compose BOM 2026.02.01, activity 1.12.4, lifecycle 2.10.0, core-ktx 1.17.0, DataStore 1.2.1.** Newer androidx releases (Compose 1.13, core 1.19) need AGP 9.1+, which needs a newer Android Studio than the installed 2025.2.2.
+- **AGP 8.13.2 + Gradle 8.13 + Kotlin 2.1.21 (must match the Kotlin bundled in Android Studio, else the editor shows false errors); Compose BOM 2026.02.01, activity 1.12.4, lifecycle 2.10.0, core-ktx 1.17.0, DataStore 1.2.1.** Newer androidx releases (Compose 1.13, core 1.19) need AGP 9.1+, which needs a newer Android Studio than the installed 2025.2.2.
 - **Repository takes a `DataStore` in its constructor.** Lets tests pass a fake; real app uses `Context.contactsDataStore`.
 - **Contacts stored as one JSON string** (org.json) in Preferences DataStore: simple, no database, no extra plugin.
 - **Fake DataStore in unit tests**: real file DataStore fails its temp-file rename on Windows (looks like "multiple instances" but is a file-lock quirk). Real persistence is verified on a device.

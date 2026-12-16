@@ -2,6 +2,19 @@ package com.sosmesh.app
 
 import android.graphics.Color
 import android.os.Bundle
+import com.sosmesh.app.util.Permissions
+import com.sosmesh.app.util.MapsLink
+import com.sosmesh.app.ui.PermissionScreen
+import com.sosmesh.app.ui.LocationViewModel
+import com.sosmesh.app.ui.LocationStatus
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.remember
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.provider.Settings
+import android.net.Uri
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -25,7 +38,7 @@ import com.sosmesh.app.ui.theme.SosMeshTheme
 
 // The list of screens. An enum is the simplest possible "navigation": we just remember which one is showing.
 // (A navigation library is overkill for two screens and would hide what is happening from a beginner.)
-private enum class Screen { Sos, Contacts }
+private enum class Screen { Permissions, Sos, Contacts }
 
 // The app has ONE Activity. It only wires things together: creates the ViewModel, picks the screen.
 class MainActivity : ComponentActivity() {
@@ -47,7 +60,32 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppRoot() {
     // rememberSaveable (not remember): the current screen survives rotation and process restarts.
-    var screen by rememberSaveable { mutableStateOf(Screen.Sos) }
+    val context = LocalContext.current
+    var hasLocation by remember { mutableStateOf(Permissions.hasLocation(context)) }
+    var wasDenied by rememberSaveable { mutableStateOf(false) }
+    // First launch (nothing granted yet) starts on the permission screen.
+    var screen by rememberSaveable { mutableStateOf(if (hasLocation) Screen.Sos else Screen.Permissions) }
+
+    val locationViewModel: LocationViewModel = viewModel(factory = LocationViewModel.Factory)
+    val locationStatus by locationViewModel.status.collectAsStateWithLifecycle()
+
+    // Shows Android's permission popup and tells us the answer.
+    val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        hasLocation = Permissions.hasLocation(context)
+        wasDenied = !hasLocation
+        locationViewModel.refresh(hasLocation)
+    }
+
+    // Runs every time the app comes back to the front, for example after the user changed something
+    // in Settings, so the chip never shows stale information.
+    LifecycleResumeEffect(Unit) {
+        hasLocation = Permissions.hasLocation(context)
+        locationViewModel.refresh(hasLocation)
+        onPauseOrDispose { }
+    }
+
+    // Opens another app's screen. runCatching: a phone without such a screen must not crash us.
+    fun open(intent: Intent) { runCatching { context.startActivity(intent) } }
 
     // viewModel() returns the SAME instance across rotations. The factory builds it with its Repository.
     val contactsViewModel: ContactsViewModel = viewModel(factory = ContactsViewModel.Factory)
@@ -56,7 +94,29 @@ private fun AppRoot() {
     val state by contactsViewModel.uiState.collectAsStateWithLifecycle()
 
     when (screen) {
+        Screen.Permissions -> PermissionScreen(
+            granted = hasLocation,
+            wasDenied = wasDenied,
+            onAllow = { askLocation.launch(Permissions.LOCATION) },
+            onOpenSettings = {
+                open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+            },
+            onContinue = { screen = Screen.Sos },
+        )
         Screen.Sos -> SosScreen(
+            locationStatus = locationStatus,
+            onLocationAction = {
+                when (locationStatus) {
+                    LocationStatus.PermissionNeeded -> screen = Screen.Permissions
+                    LocationStatus.LocationOff -> open(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                    else -> locationViewModel.refresh(hasLocation)
+                }
+            },
+            onShowMyLocation = {
+                (locationStatus as? LocationStatus.Ready)?.fix?.let {
+                    open(Intent(Intent.ACTION_VIEW, Uri.parse(MapsLink.build(it.latitude, it.longitude))))
+                }
+            },
             contactCount = state.contacts.size,
             contactsLoaded = state.isLoaded,
             onOpenContacts = { screen = Screen.Contacts },

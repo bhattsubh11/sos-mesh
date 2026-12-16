@@ -47,6 +47,9 @@ dependencies {
 
     implementation(libs.androidx.datastore.preferences) // tiny local key-value storage for contacts
 
+    implementation(libs.play.services.location)            // Google's "fused" location (GPS + Wi-Fi + cell)
+    implementation(libs.kotlinx.coroutines.play.services)  // lets us "await()" Google's Task results
+
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.org.json)
