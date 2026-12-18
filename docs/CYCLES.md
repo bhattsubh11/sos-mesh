@@ -43,6 +43,42 @@ Tests pass (20) and the app installs on the phone. The full on-phone checklist h
 - **How to verify:** allow location (chip turns "GPS ready", Maps shows the right spot); turn phone location off; revoke permission and use "Continue without location".
 - **Gotchas / errors hit:** Studio showed "unsupported binary format" and false red errors because the project used a newer Kotlin than Studio's bundled 2.1.21; set Kotlin to 2.1.21.
 
-## Days 4-7: PLANNED
-Day 4 has a detailed cycle plan: `DAY4_PLAN.md`.
-4 countdown/cancel/SMS | 5 sent-status check + 30 s retry | 6 `SosPacket` + tests + polish | 7 (stretch) Nearby Connections. Details in the approved plan. Later ideas: `FUTURE_DESIGN.md`.
+## Day 4: Countdown, cancel, send SMS (MVVM, 3 cycles + hardening): DONE 2026-12-18 (commit e7b708d)
+49 tests pass, lint passes, and the user confirmed the whole checklist on the real phone (Motorola Edge 60 Pro, Android 17). Plan: `DAY4_PLAN.md`.
+
+### Cycle 1: Model
+- **Built:** `SosMessage` (the 3 message texts, all 160 characters or fewer), `SmsSender` interface, `AndroidSmsSender` (wraps `SmsManager`), SMS permissions in the manifest and `Permissions`.
+- **Concepts learned:** hide a system API behind an interface so tests can fake it; long texts must be split with `divideMessage`; the phone reports "sent to the network" through a `PendingIntent` broadcast, which is not the same as "delivered".
+
+### Cycle 2: ViewModel
+- **Built:** `SosViewModel` with the `SosState` state machine (Idle, Countdown, Locating, NoLocation, Sending, Done, Blocked). 5 s countdown while GPS is found in the background; no fix gives a 10 s screen, then an automatic send without location; no contacts or no SMS permission means no countdown.
+- **Concepts learned:** a coroutine `Job` that can be cancelled is the countdown, and Cancel just cancels the Job; `async` + `awaitAll` send to all contacts at the same time; `StandardTestDispatcher` with `advanceTimeBy` lets a test "wait" 5 seconds instantly.
+
+### Cycle 3: View
+- **Built:** `CountdownScreen`, `NoLocationScreen`, `SosResultScreen` (Sending, "SOS sent" / "SOS was not sent", Blocked), shared `SosLayout`; `PermissionScreen` now asks for location and SMS; `MainActivity` switches screens by `SosState`. Back during the countdown cancels, and the screen stays on during an SOS.
+- **Concepts learned:** `BackHandler`; `DisposableEffect` to switch `keepScreenOn` on and off; `RequestMultiplePermissions`.
+
+### Hardening (after the first phone test failed)
+- **Built:** `AndroidSmsSender` now waits (30 s limit) for Android's sent result for every message part, so "sent" is only shown when the phone said so. Contacts that failed get a "Message <name>" button that opens the Messages app with the SOS text ready.
+- **Concepts learned:** `BroadcastReceiver` plus `Channel` to wait for results; `withTimeoutOrNull`; an error you catch and ignore hides the real cause, so always log it.
+
+### How to verify
+`gradlew testDebugUnitTest` (49 pass). On the phone, use only your own second number as the contact:
+1. SOS, then Cancel at 3: nothing arrives.
+2. SOS and wait: the text arrives, the link opens the right place, the app says "SOS sent".
+3. Phone location off: "Location not available", then an automatic send after 10 s.
+4. No contacts: no countdown, "No trusted contacts".
+5. SMS permission removed: "Nothing can be sent until you allow SMS messages", no crash.
+
+### Gotchas / errors hit
+- **Motorola needs `READ_PHONE_STATE` to send any SMS.** On the real phone the log showed `SecurityException: getSmsMmsDisabled` (Motorola's own check). The emulator has no such check, so it worked there. Fix: declare and request `READ_PHONE_STATE`. It stays optional in the app: only `SEND_SMS` gates the SOS (`Permissions.canTrySms`).
+- **Our first `catch` hid that error**, so the screen said "Sending started" while nothing was sent. Fix: log under tag `SosSms`, and report "not sent" when the result is not OK.
+- **Android can refuse silently** (no exception, only result code 1; airplane mode gives code 2). Found with `adb shell appops set --uid <package> SEND_SMS ignore` on the emulator.
+- **One `smsto:a;b` intent with two numbers** opened a chat with only the second number in Google Messages. Fix: one button per contact, never join numbers.
+- **Phone not listed by adb:** USB was in charging-only mode. Pull down the notification, choose File transfer, and accept "Allow USB debugging".
+- Emulator: a snapshot boot hung "offline", so cold boot with `-no-snapshot`; wrap adb calls in `timeout`.
+- **Still untested:** dual-SIM "ask every time", and Android's "Restricted setting" for APKs installed outside the Play Store (the screen explains how to allow it).
+- Real texts cost money. Test with your own second number only.
+
+## Days 5-7: PLANNED
+5 automatic 30 s retry (the sent-status check was done in Day 4) | 6 `SosPacket` + tests + polish | 7 (stretch) Nearby Connections. Later ideas: `FUTURE_DESIGN.md`.

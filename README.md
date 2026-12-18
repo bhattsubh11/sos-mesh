@@ -10,8 +10,8 @@ Built with Kotlin, Jetpack Compose (Material 3), a single Activity, minSdk 26.
 - [x] Day 1 - project skeleton, red SOS button (no behaviour yet)
 - [ ] Day 2 - trusted contacts, imported from the phone (built, on-phone check pending)
 - [ ] Day 3 - location permission + GPS + Maps link (built, on-phone check pending)
-- [ ] Day 4 - 5s countdown, cancel, send SMS
-- [ ] Day 5 - sent-status check, retry every 30s
+- [x] Day 4 - 5s countdown, cancel, send SMS (confirmed on the phone, 2026-12-18)
+- [ ] Day 5 - automatic retry every 30s (the sent-status check is already done in Day 4)
 - [ ] Day 6 - SosPacket binary format + tests
 - [ ] Day 7 - (stretch) Nearby Connections offline alert
 

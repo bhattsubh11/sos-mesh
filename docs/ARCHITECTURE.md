@@ -1,6 +1,6 @@
 # Architecture (MVVM)
 
-Last updated: 2026-12-16 (Day 3 built: location; commit e3b3c99). Later ideas: `FUTURE_DESIGN.md`.
+Last updated: 2026-12-18 (Day 4 done: countdown, cancel, send SMS; commit e7b708d). Later ideas: `FUTURE_DESIGN.md`.
 
 ## Layers: each layer only talks to the one below it
 ```
@@ -14,8 +14,8 @@ View (Compose screens)  ->  ViewModel (UI state + actions)  ->  Repository (data
 ## Files
 | Path (under `app/src/main/java/com/sosmesh/app/`) | Layer | Job | Status |
 |---|---|---|---|
-| `MainActivity.kt` | View host | Single Activity; edge-to-edge, creates the ViewModel, switches between the two screens | built |
-| `ui/SosScreen.kt` | View | Home: red SOS button (demo only), contact chip, no-contacts warning | built |
+| `MainActivity.kt` | View host | Single Activity; edge-to-edge, creates the ViewModels and permission launchers, picks the screen from the SOS state, Back cancels an SOS, screen stays on during an SOS | built |
+| `ui/SosScreen.kt` | View | Home: red SOS button (starts the SOS), contact chip, no-contacts warning | built |
 | `ui/ContactsScreen.kt` | View | Import button, error banner, contact cards, empty state | built |
 | `ui/PickPhoneNumberContract.kt` | View (system glue) | Opens Android's picker on phone numbers, returns the chosen Uri | built |
 | `ui/ContactsViewModel.kt` | ViewModel | Saves a picked contact (validate, no duplicates), remove, dismiss error | built |
@@ -27,17 +27,24 @@ View (Compose screens)  ->  ViewModel (UI state + actions)  ->  Repository (data
 | `data/PhoneContactReader.kt` | System wrapper | Reads name + number of the one picked contact | built |
 | `util/ContactValidator.kt` | Util | Phone/name rules and number clean-up | built |
 | `ui/LocationViewModel.kt` | ViewModel | Location status: permission needed, off, searching, ready, unavailable | built |
-| `ui/PermissionScreen.kt` | View | First-launch location permission, denied path | built |
+| `ui/PermissionScreen.kt` | View | First-launch location and SMS permission cards, denied path (mentions Android's "Restricted setting") | built |
 | `location/LocationProvider.kt` | Model / interface | `LocationFix`, what a provider must do, 5-minute age rule | built |
 | `location/FusedLocationProvider.kt` | System wrapper | Google fused location, 10 s limit, recent last-known fallback | built |
 | `util/MapsLink.kt` | Util | Builds the Google Maps link (always dot decimals) | built |
-| `util/Permissions.kt` | Util | Location permission list and check | built |
-| `ui/SosViewModel.kt` | ViewModel | Countdown, cancel, send state machine | planned (Day 4) |
-| `sms/SmsSender.kt`, `sms/SmsRetryPolicy.kt` | System wrapper / logic | SmsManager + 30 s retry | planned (Day 4-5) |
+| `util/Permissions.kt` | Util | Location and SMS permission lists and checks; `canTrySms` (SEND_SMS only) gates the SOS | built |
+| `util/SosMessage.kt` | Util | Builds the SOS text: fresh link, last-known link, or "location not available" | built |
+| `ui/SosViewModel.kt` | ViewModel | `SosState` state machine: countdown, cancel, locate, send to all contacts in parallel, collect the unsent ones | built |
+| `ui/SosLayout.kt` | View | Shared SOS screen layout: content on top, big buttons at the bottom | built |
+| `ui/CountdownScreen.kt` | View | Red 5-second countdown with a large CANCEL button | built |
+| `ui/NoLocationScreen.kt` | View | "Location not available": send without location, try again, cancel, 10 s timer | built |
+| `ui/SosResultScreen.kt` | View | Sending, "SOS sent" / "SOS was not sent" with a "Message <name>" button per unsent contact, and the blocked screen | built |
+| `sms/SmsSender.kt` | Model / interface | `send(phone, message)`: true only if the phone reported the text as sent | built |
+| `sms/AndroidSmsSender.kt` | System wrapper | `SmsManager` send, waits up to 30 s for the sent result of every part, logs failures under tag `SosSms` | built |
+| `sms/SmsRetryPolicy.kt` | Logic | Automatic 30 s retry | planned (Day 5) |
 | `packet/SosPacket.kt` | Model | 22-byte binary packet, future sealed payload slot | planned (Day 6) |
 | `nearby/NearbySos.kt` | System wrapper | Nearby Connections (stretch) | planned (Day 7) |
 
-Tests (`app/src/test/...`, 31 total): `ContactValidatorTest` (6), `ContactsRepositoryTest` (6), `ContactsViewModelTest` (8), `LocationViewModelTest` (6), `MapsLinkTest` (5), shared `FakeDataStore`.
+Tests (`app/src/test/...`, 49 total): `ContactValidatorTest` (6), `ContactsRepositoryTest` (6), `ContactsViewModelTest` (8), `LocationViewModelTest` (6), `MapsLinkTest` (5), `SosMessageTest` (4), `SosViewModelTest` (14, with its own `FakeSmsSender`), shared `FakeDataStore` and `FakeLocationProvider`.
 
 ## Key decisions (with why)
 - **Package `com.sosmesh.app`, minSdk 26, compile/target SDK 36.**
@@ -51,6 +58,13 @@ Tests (`app/src/test/...`, 31 total): `ContactValidatorTest` (6), `ContactsRepos
 - **Simple enum navigation** in `MainActivity`, no navigation library: easy to follow for two screens.
 - **Never show a status we have not checked**: "GPS ready" appears only with a fresh fix.
 - **SMS stays behind one `SmsSender` class**: Google Play restricts SEND_SMS, so it may need swapping for a Play release.
+- **`READ_PHONE_STATE` is requested but optional; only `SEND_SMS` gates the SOS.** Motorola phones throw `SecurityException: getSmsMmsDisabled` unless the app holds it. Other phones do not need it, so a "no" to that popup must not block the SOS.
+- **"Sent" means the phone reported it passed the text to the network** (the sent result is `RESULT_OK`), not that it was delivered. Wording is "SOS sent" / "SOS was not sent". The sender waits up to 30 s for every part, because Android can refuse silently (result code 1) or be in airplane mode (code 2) without throwing.
+- **All contacts are texted in parallel** (`async` + `awaitAll`), so one slow or failing number cannot hold back the others.
+- **Failed contacts get one "Message <name>" button each** (an `smsto:` intent with the SOS text, no permission needed). Numbers are never joined into one intent: Google Messages kept only one of them.
+- **SOS flow rules:** 5 s countdown, Back or CANCEL stops it and sends nothing; no GPS fix gives a 10 s screen, then the SOS is sent with "location not available"; no contacts means no countdown; no SMS permission means a clear "nothing can be sent" screen.
+- **Screen stays on during an SOS** (`keepScreenOn`), so the countdown and result are not missed.
+- **Never swallow an error silently**: the first Day 4 phone failure was hidden by a broad `catch`. Failures are logged under tag `SosSms`.
 
 ## Out of scope (do not block later)
 Background/foreground service, Firebase/server, multi-hop mesh, carrier mode, encryption/signing, iPhone, silent triggers, "who's nearest".
@@ -58,5 +72,5 @@ Background/foreground service, Firebase/server, multi-hop mesh, carrier mode, en
 ## UI design reference
 Stitch screens live in `UI design/`. Open the matching HTML before building a screen; rebuild it in Compose.
 - Done: theme (`ui/theme/`), home (ready / not ready), trusted contacts (list / empty / error).
-- Done on Day 3: permissions setup (location only). Later: location not available (Day 4); countdown, sending, sent (Days 4-5); nearby alert (Day 7).
+- Done on Day 3: permissions setup (location only). Done on Day 4: permissions now also ask for SMS; countdown, location not available, sending, SOS sent / not sent and blocked screens. Later: nearby alert (Day 7).
 - Fonts Overpass and Source Sans 3 are bundled in `res/font` (SIL OFL, licences in `assets/licenses`).
