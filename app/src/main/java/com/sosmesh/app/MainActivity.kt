@@ -2,6 +2,8 @@ package com.sosmesh.app
 
 import android.graphics.Color
 import android.os.Bundle
+import android.util.Log
+import androidx.compose.runtime.LaunchedEffect
 import com.sosmesh.app.util.Permissions
 import com.sosmesh.app.ui.CountdownScreen
 import com.sosmesh.app.ui.NoLocationScreen
@@ -114,6 +116,16 @@ private fun AppRoot() {
 
     val sosViewModel: SosViewModel = viewModel(factory = SosViewModel.Factory)
     val sosState by sosViewModel.state.collectAsStateWithLifecycle()
+
+    // TEMPORARY (Day 6, cycle 3): prints the packet's 22 bytes in Logcat so we can SEE them.
+    // It contains the location and the phone's random id, so it is removed right after the check.
+    val sosPacket by sosViewModel.packet.collectAsStateWithLifecycle()
+    LaunchedEffect(sosPacket) {
+        sosPacket?.let { packet ->
+            val hex = packet.encode().joinToString(" ") { byte -> "%02X".format(byte) }
+            Log.d("SosPacket", "bytes=$hex packet=$packet")
+        }
+    }
 
     // A phone that dims and locks in the middle of an SOS would hide the CANCEL button.
     val view = LocalView.current

@@ -1,8 +1,12 @@
 package com.sosmesh.app
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import com.sosmesh.app.data.Contact
 import com.sosmesh.app.data.ContactsRepository
+import com.sosmesh.app.data.DeviceIdRepository
 import com.sosmesh.app.location.LocationFix
+import com.sosmesh.app.packet.SosPacket
 import com.sosmesh.app.sms.SmsRetryPolicy
 import com.sosmesh.app.sms.SmsSender
 import com.sosmesh.app.ui.BlockReason
@@ -13,6 +17,8 @@ import com.sosmesh.app.util.SosMessage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -22,9 +28,12 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
 
 // Writes down what WOULD have been sent. Nothing leaves the PC.
 private class FakeSmsSender : SmsSender {
@@ -42,6 +51,13 @@ private class FakeSmsSender : SmsSender {
     }
 }
 
+// A DataStore whose disk is broken: every write fails, like a full phone.
+private class BrokenDataStore : DataStore<Preferences> {
+    override val data: Flow<Preferences> = emptyFlow()
+    override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+        throw IOException("disk full")
+}
+
 // VIRTUAL TIME: StandardTestDispatcher has a pretend clock. advanceTimeBy(5000) jumps 5 seconds
 // instantly, so countdown tests are fast and always give the same result.
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -54,9 +70,22 @@ class SosViewModelTest {
     private val fix = LocationFix(22.5, 88.3, 12f)
     private lateinit var vm: SosViewModel
 
+    // Fixed "time" and fixed "random" values, so a test can say exactly which packet must come out.
+    private val deviceIds = DeviceIdRepository(FakeDataStore(), newId = { SENDER_ID })
+    private var messageIdsGiven = 0 // how many times the ViewModel asked for a fresh messageId
+
+    private fun newViewModel(
+        ids: DeviceIdRepository = deviceIds,
+        retryPolicy: SmsRetryPolicy = SmsRetryPolicy(),
+    ) = SosViewModel(
+        repository, gps, sms, ids, retryPolicy,
+        clockMillis = { NOW_MILLIS },
+        newMessageId = { messageIdsGiven++; MESSAGE_ID },
+    )
+
     @Before fun setUp() {
         Dispatchers.setMain(dispatcher)
-        vm = SosViewModel(repository, gps, sms)
+        vm = newViewModel()
     }
 
     @After fun tearDown() { Dispatchers.resetMain() }
@@ -472,7 +501,7 @@ class SosViewModelTest {
     }
 
     @Test fun usesTheRetryNumbersItWasGiven() = runTest(dispatcher) {
-        vm = SosViewModel(repository, gps, sms, SmsRetryPolicy(delaySeconds = 10, maxAttempts = 2))
+        vm = newViewModel(retryPolicy = SmsRetryPolicy(delaySeconds = 10, maxAttempts = 2))
         firstSendFailsForA()
 
         val message = SosMessage.build(fix)
@@ -485,10 +514,121 @@ class SosViewModelTest {
     }
 
     @Test fun withOnlyOneAttemptAllowedAFailureGoesStraightToTheResult() = runTest(dispatcher) {
-        vm = SosViewModel(repository, gps, sms, SmsRetryPolicy(maxAttempts = 1))
+        vm = newViewModel(retryPolicy = SmsRetryPolicy(maxAttempts = 1))
         firstSendFailsForA()
 
         val unsent = UnsentSms(stored("11111"), SosMessage.build(fix))
         assertEquals(SosState.Done(total = 2, failed = 1, unsent = unsent), vm.state.value)
+    }
+
+    // ---------- Day 6: the SOS packet (built and kept, not sent yet) ----------
+
+    // What the packet for `fix` must be, given the fixed clock and ids above.
+    private val expectedPacket = SosPacket(
+        type = SosPacket.TYPE_SOS,
+        messageId = MESSAGE_ID,
+        ttl = 1,
+        latitude = 22.5,
+        longitude = 88.3,
+        timestampSeconds = NOW_MILLIS / 1000, // seconds, not milliseconds
+        senderId = SENDER_ID,
+    )
+
+    @Test fun aRealSosKeepsAPacketBuiltFromTheFix() = runTest(dispatcher) {
+        addTwoContacts()
+        gps.answer.complete(fix)
+        startSos()
+        passSeconds(5)
+
+        assertEquals(expectedPacket, vm.packet.value)
+    }
+
+    @Test fun thereIsNoPacketBeforeTheSendingStarts() = runTest(dispatcher) {
+        addTwoContacts()
+        gps.answer.complete(fix)
+        startSos()
+        passSeconds(4)
+
+        assertNull(vm.packet.value)
+    }
+
+    @Test fun withoutAFixThereIsNoPacketButTheTextsStillGo() = runTest(dispatcher) {
+        addTwoContacts()
+        gps.answer.complete(null)
+        startSos()
+        passSeconds(15) // the 5 s countdown plus the 10 s "no location" wait
+
+        assertEquals(2, sms.sent.size)
+        assertNull(vm.packet.value)
+    }
+
+    @Test fun findingTheLocationWithTryAgainMakesThePacket() = runTest(dispatcher) {
+        addTwoContacts()
+        gps.answer.complete(null)
+        startSos()
+        passSeconds(5)
+        assertNull(vm.packet.value)
+
+        gps.answer = CompletableDeferred(fix)
+        vm.retryLocation()
+        runCurrent()
+
+        assertEquals(expectedPacket, vm.packet.value)
+    }
+
+    @Test fun retriesKeepTheSamePacketAndNeverMakeANewMessageId() = runTest(dispatcher) {
+        firstSendFailsForA()
+        val first = vm.packet.value
+        assertNotNull(first)
+
+        passSeconds(30) // the first retry
+        sms.failingPhone = null
+        passSeconds(30) // the retry that finally succeeds
+
+        assertEquals(first, vm.packet.value)
+        assertEquals(1, messageIdsGiven) // one SOS = one messageId, however many text attempts
+    }
+
+    @Test fun cancelClearsThePacket() = runTest(dispatcher) {
+        addTwoContacts()
+        gps.answer.complete(fix)
+        startSos()
+        passSeconds(5)
+        assertNotNull(vm.packet.value)
+
+        vm.cancel()
+
+        assertNull(vm.packet.value)
+    }
+
+    @Test fun aNewSosStartsWithoutTheOldPacket() = runTest(dispatcher) {
+        addTwoContacts()
+        gps.answer.complete(fix)
+        startSos()
+        passSeconds(5)
+        vm.dismiss()
+        assertNotNull(vm.packet.value)
+
+        startSos() // the second SOS: still counting down, nothing sent yet
+
+        assertNull(vm.packet.value)
+    }
+
+    @Test fun aBrokenIdStoreDoesNotStopTheTexts() = runTest(dispatcher) {
+        vm = newViewModel(ids = DeviceIdRepository(BrokenDataStore()))
+        addTwoContacts()
+        gps.answer.complete(fix)
+        startSos()
+        passSeconds(5)
+
+        assertEquals(2, sms.sent.size) // the SOS texts do not depend on the packet
+        assertEquals(SosState.Done(total = 2, failed = 0), vm.state.value)
+        assertNull(vm.packet.value)
+    }
+
+    private companion object {
+        const val NOW_MILLIS = 1_766_000_123_456L
+        const val MESSAGE_ID = 777
+        const val SENDER_ID = 4242
     }
 }

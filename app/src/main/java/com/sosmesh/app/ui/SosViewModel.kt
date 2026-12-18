@@ -7,13 +7,17 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.sosmesh.app.data.Contact
 import com.sosmesh.app.data.ContactsRepository
+import com.sosmesh.app.data.DeviceIdRepository
 import com.sosmesh.app.location.FusedLocationProvider
 import com.sosmesh.app.location.LocationFix
 import com.sosmesh.app.location.LocationProvider
+import com.sosmesh.app.packet.SosPacket
+import com.sosmesh.app.packet.SosPacketFactory
 import com.sosmesh.app.sms.AndroidSmsSender
 import com.sosmesh.app.sms.SmsRetryPolicy
 import com.sosmesh.app.sms.SmsSender
 import com.sosmesh.app.util.SosMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -23,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlin.random.Random
 
 // Why the SOS cannot start.
 enum class BlockReason { NO_CONTACTS, NO_SMS_PERMISSION }
@@ -66,15 +71,28 @@ sealed interface SosState {
 
 // The things it needs are passed in ("injected"), so tests can pass fakes: no real GPS, no real SMS,
 // and a retry policy with the same numbers the app uses unless a test wants different ones.
+// The clock and the message-id source are injected too: "what time is it" and "a random number" are
+// exactly the two things a test cannot predict, so a test hands in fixed ones.
 class SosViewModel(
     private val repository: ContactsRepository,
     private val location: LocationProvider,
     private val sms: SmsSender,
+    private val deviceIds: DeviceIdRepository,
     private val retryPolicy: SmsRetryPolicy = SmsRetryPolicy(),
+    private val clockMillis: () -> Long = System::currentTimeMillis,
+    private val newMessageId: () -> Int = { Random.nextInt() },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<SosState>(SosState.Idle)
     val state: StateFlow<SosState> = _state.asStateFlow()
+
+    // The SOS as its 22 bytes, ready for Day 7 to send over Nearby. NOTHING sends it yet.
+    // It is its own flow and not part of SosState on purpose: no screen draws it, and SosState changes
+    // from Sending to Retrying mid-SOS, which would make the packet vanish while it is still needed.
+    // null means "no packet": before the SOS reaches sending, or there was no location fix.
+    // It belongs to the latest SOS: a new SOS or a cancel clears it, and a retry never makes a new one.
+    private val _packet = MutableStateFlow<SosPacket?>(null)
+    val packet: StateFlow<SosPacket?> = _packet.asStateFlow()
 
     // The ONE running SOS. A "Job" is a handle on a coroutine: cancelling it stops the countdown,
     // the GPS search and any messages not yet sent.
@@ -90,6 +108,7 @@ class SosViewModel(
             return
         }
 
+        _packet.value = null // a new SOS must not show the previous one's packet
         job = viewModelScope.launch {
             contacts = repository.getAll()
             if (contacts.isEmpty()) {
@@ -103,6 +122,7 @@ class SosViewModel(
     // Stops everything. Messages already handed to Android cannot be taken back.
     fun cancel() {
         job?.cancel()
+        _packet.value = null
         _state.value = SosState.Idle
     }
 
@@ -174,6 +194,9 @@ class SosViewModel(
         _state.value = SosState.Sending
         // Built ONCE. Every retry sends exactly this text, so a contact never gets two different messages.
         val message = SosMessage.build(fix)
+        // Also built ONCE, before the first text goes out, so every attempt and (on Day 7) every nearby
+        // phone sees the same messageId. It never changes while this SOS is being retried.
+        _packet.value = buildPacket(fix)
 
         var unsent = sendTo(contacts, message)
         var attemptsMade = 1 // the first send counts
@@ -184,6 +207,21 @@ class SosViewModel(
             attemptsMade = attempt
         }
         _state.value = result(contacts.size, unsent, message)
+    }
+
+    // The packet is a BONUS next to the SMS, never a condition for it. So if anything goes wrong here
+    // (the id cannot be read or saved because the phone's storage is full or broken, or the packet refuses
+    // a value it cannot hold), we return null and the texts go out as usual.
+    // A missing bonus is fine; a missing SOS text is not.
+    private suspend fun buildPacket(fix: LocationFix?): SosPacket? {
+        if (fix == null) return null // no fix, no packet: a "location not available" alert stays SMS-only
+        return try {
+            SosPacketFactory.fromFix(fix, deviceIds.getOrCreate(), clockMillis(), newMessageId())
+        } catch (e: CancellationException) {
+            throw e // NOT a failure: it is cancel() ending the SOS, and that must keep working
+        } catch (e: Exception) {
+            null
+        }
     }
 
     // "async" sends to everyone AT ONCE: on a weak signal, one slow message must not delay the others.
@@ -225,7 +263,12 @@ class SosViewModel(
         val Factory = viewModelFactory {
             initializer {
                 val app = this[APPLICATION_KEY]!!
-                SosViewModel(ContactsRepository(app), FusedLocationProvider(app), AndroidSmsSender(app))
+                SosViewModel(
+                    ContactsRepository(app),
+                    FusedLocationProvider(app),
+                    AndroidSmsSender(app),
+                    DeviceIdRepository(app),
+                )
             }
         }
     }
