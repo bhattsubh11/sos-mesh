@@ -1,6 +1,6 @@
 # Architecture (MVVM)
 
-Last updated: 2026-12-19 (Day 5 done: automatic retry of failed texts; commit b35c17d). Later ideas: `FUTURE_DESIGN.md`.
+Last updated: 2026-12-19 (Day 6 done: the 22-byte `SosPacket`, built and kept but not sent yet; commit 0044e09). Later ideas: `FUTURE_DESIGN.md`.
 
 ## Layers: each layer only talks to the one below it
 ```
@@ -33,7 +33,7 @@ View (Compose screens)  ->  ViewModel (UI state + actions)  ->  Repository (data
 | `util/MapsLink.kt` | Util | Builds the Google Maps link (always dot decimals) | built |
 | `util/Permissions.kt` | Util | Location and SMS permission lists and checks; `canTrySms` (SEND_SMS only) gates the SOS | built |
 | `util/SosMessage.kt` | Util | Builds the SOS text: fresh link, last-known link, or "location not available" | built |
-| `ui/SosViewModel.kt` | ViewModel | `SosState` state machine: countdown, cancel, locate, send to all contacts in parallel, then (Day 5) the `Retrying` state: wait 30 s, resend only to the unsent contacts with the same text, `stopRetrying()` | built |
+| `ui/SosViewModel.kt` | ViewModel | `SosState` state machine: countdown, cancel, locate, send to all contacts in parallel, then (Day 5) the `Retrying` state: wait 30 s, resend only to the unsent contacts with the same text, `stopRetrying()`. Day 6: also builds the `SosPacket` once per SOS (when there is a fix) and exposes it as `packet`; clock and message-id source are injected | built |
 | `ui/SosLayout.kt` | View | Shared SOS screen layout: content on top, big buttons at the bottom | built |
 | `ui/CountdownScreen.kt` | View | Red 5-second countdown with a large CANCEL button | built |
 | `ui/NoLocationScreen.kt` | View | "Location not available": send without location, try again, cancel, 10 s timer | built |
@@ -41,10 +41,12 @@ View (Compose screens)  ->  ViewModel (UI state + actions)  ->  Repository (data
 | `sms/SmsSender.kt` | Model / interface | `send(phone, message)`: true only if the phone reported the text as sent | built |
 | `sms/AndroidSmsSender.kt` | System wrapper | `SmsManager` send, waits up to 30 s for the sent result of every part, logs failures under tag `SosSms` | built |
 | `sms/SmsRetryPolicy.kt` | Model / rules | Retry rules only: 30 s between tries, 5 attempts (first send counts), `shouldRetry`, `retriesLeft`, `stillUnsent`. No Android or coroutine code | built |
-| `packet/SosPacket.kt` | Model | 22-byte binary packet, future sealed payload slot | planned (Day 6) |
+| `packet/SosPacket.kt` | Model | 22-byte big-endian packet: `encode()`, `decode()` (returns `null` for bad bytes, never throws); the constructor refuses values that cannot be sent; a comment marks where a future payload would go | built |
+| `packet/SosPacketFactory.kt` | Model | `fromFix(fix, senderId, nowMillis, messageId)`: pure, so tests get exact packets; ttl is always 1 | built |
+| `data/DeviceIdRepository.kt` | Repository | `getOrCreate()`: this phone's random sender id, made once and saved in its own `device` DataStore file | built |
 | `nearby/NearbySos.kt` | System wrapper | Nearby Connections (stretch) | planned (Day 7) |
 
-Tests (`app/src/test/...`, 78 total): `ContactValidatorTest` (6), `ContactsRepositoryTest` (6), `ContactsViewModelTest` (8), `LocationViewModelTest` (6), `MapsLinkTest` (5), `SmsRetryPolicyTest` (12), `SosMessageTest` (4), `SosViewModelTest` (31, with its own `FakeSmsSender` that can fail one contact or everyone), shared `FakeDataStore` and `FakeLocationProvider`.
+Tests (`app/src/test/...`, 113 total): `ContactValidatorTest` (6), `ContactsRepositoryTest` (6), `ContactsViewModelTest` (8), `DeviceIdRepositoryTest` (5), `LocationViewModelTest` (6), `MapsLinkTest` (5), `SmsRetryPolicyTest` (12), `SosMessageTest` (4), `SosPacketFactoryTest` (7), `SosPacketTest` (15), `SosViewModelTest` (39, with its own `FakeSmsSender` that can fail one contact or everyone, and a `BrokenDataStore`), shared `FakeDataStore` and `FakeLocationProvider`.
 
 ## Key decisions (with why)
 - **Package `com.sosmesh.app`, minSdk 26, compile/target SDK 36.**
@@ -73,6 +75,16 @@ Tests (`app/src/test/...`, 78 total): `ContactValidatorTest` (6), `ContactsRepos
 - **Stop and Back end retrying and go to the result screen** (`Done` with the "Message <name>" buttons), not back to home: the person must still see who did not get the SOS, and the buttons stay the backup. `dismiss()` ignores a tap while retrying; `cancel()` still returns to Idle.
 - **Retrying is only guaranteed while the app is open and in front.** It runs in `viewModelScope`, so it may keep going for a while in the background, but Android can freeze or kill the app at any moment. A foreground service would fix that and is out of scope.
 - **Known limits of retrying:** a text already handed to Android when Stop is pressed cannot be recalled (that contact shows as "not confirmed"); and if Android never answers within 30 s the send counts as failed, so a retry could text that contact a second time.
+- **The packet is a fixed 22-byte, big-endian layout** (type 1, messageId 4, ttl 1, latitude 4, longitude 4, timestamp 4, senderId 4; table in `DAY6_PLAN.md`). Why: a nearby-phone link (and later Bluetooth LE or LoRa) carries only a few dozen bytes, and a fixed layout is easy to lock with a test against a hand-written byte array. A longer packet later needs a NEW type number, because an old phone rejects any length but 22.
+- **Coordinates travel as whole numbers (degrees x 10,000,000, about 1 cm), the timestamp as unsigned seconds.** A `Double` is 8 bytes and could round differently on another device; 4 bytes of milliseconds would overflow in weeks; unsigned seconds last until 2106.
+- **`decode()` never throws, and the constructor refuses what cannot be sent.** Bytes from the air are untrusted, so wrong length, unknown type or an impossible position gives `null`; and a packet with latitude 91 cannot be created, so a wrong location is never encoded.
+- **No location, no packet.** The packet always carries a fix; a "location not available" alert stays SMS-only.
+- **The packet is a `StateFlow` of its own (`SosViewModel.packet`), not part of `SosState`.** No screen draws it; about 15 tests compare whole states; and `Retrying` replaces `Sending` mid-SOS, which would make the packet vanish while Day 7 still needs it. It is built once per SOS, so retries never create a new `messageId`; a new SOS or a cancel clears it.
+- **The packet is a bonus and never blocks the SMS texts.** It is built inside a `try` that returns `null` on any failure (for example a broken id store). `CancellationException` is re-thrown so cancelling the SOS still works.
+- **`senderId` is random, made once, never the phone number,** and lives in its own `device` DataStore file (not the contacts file). Why: nothing personal goes on the air. Trade-off: a permanent id lets a listener recognise alerts from the same phone; accepted for the demo.
+- **Time and ids are injected** (`clockMillis`, `newMessageId`, the id source of `DeviceIdRepository`), so tests can say exactly which packet must come out.
+- **`ttl` is always 1 and `messageId` is only reserved:** multi-hop forwarding and "ignore a repeat of the same alert" are not built; the fields exist so the layout does not change later.
+- **Known gap (older code, not fixed):** `MapsLink.build` throws for an impossible coordinate, so an impossible GPS fix would stop the SMS texts instead of falling back to "no location". Decision pending.
 
 ## Out of scope (do not block later)
 Background/foreground service, Firebase/server, multi-hop mesh, carrier mode, encryption/signing, iPhone, silent triggers, "who's nearest".

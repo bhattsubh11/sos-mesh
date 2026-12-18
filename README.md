@@ -12,7 +12,7 @@ Built with Kotlin, Jetpack Compose (Material 3), a single Activity, minSdk 26.
 - [ ] Day 3 - location permission + GPS + Maps link (built, on-phone check pending)
 - [x] Day 4 - 5s countdown, cancel, send SMS (confirmed on the phone, 2026-12-18)
 - [x] Day 5 - automatic retry every 30s, up to 5 attempts, with a Stop button (confirmed on the phone, 2026-12-19)
-- [ ] Day 6 - SosPacket binary format + tests
+- [x] Day 6 - SosPacket: an SOS as exactly 22 bytes, built and kept, not sent yet (confirmed on the phone, 2026-12-19)
 - [ ] Day 7 - (stretch) Nearby Connections offline alert
 
 Planned later: live location updates and a helper map - see [docs/FUTURE_DESIGN.md](docs/FUTURE_DESIGN.md).

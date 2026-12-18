@@ -1,7 +1,9 @@
 # Day 6 plan: SosPacket (binary format) + tests
 
-Status: PLANNED (written 2026-12-19). Implement one cycle at a time: build, test, explain, then **stop and wait**
-for the user to confirm. Beginner user: comments say WHY. Commit only when asked.
+Status: **DONE 2026-12-19** (all 3 cycles confirmed; the record is in `CYCLES.md` and `ARCHITECTURE.md`). One change
+from this plan: the packet is its own `SosViewModel.packet` flow, not a field of `SosState.Sending/Done` (see
+"Cycle 2" below and the Day 6 notes in `CYCLES.md` for why). Written 2026-12-19. Implement one cycle at a time:
+build, test, explain, then **stop and wait** for the user to confirm. Beginner user: comments say WHY. Commit only when asked.
 
 ## Goal
 Turn an SOS into **22 bytes** that any phone can read back exactly. Day 7 (Nearby, stretch) will send these bytes
@@ -51,7 +53,7 @@ too long and empty arrays -> null; unknown type -> null; out-of-range coordinate
 |---|---|
 | `packet/SosPacketFactory.kt` | `fromFix(fix: LocationFix, senderId: Int, nowMillis: Long, messageId: Int): SosPacket` (pure: time and ids are passed in so tests are exact) |
 | `data/DeviceIdRepository.kt` | `getOrCreate(): Int`: random id made on first use, saved in DataStore, same afterwards |
-| `ui/SosViewModel.kt` (edit) | when a fix exists, build the packet once and keep it in `SosState.Sending` / `Done` as `packet: SosPacket?` so Day 7 only has to send it. **No sending yet.** |
+| `ui/SosViewModel.kt` (edit) | when a fix exists, build the packet once and keep it as `packet: SosPacket?` so Day 7 only has to send it. **No sending yet.** (Planned as a field of `SosState.Sending` / `Done`; built as a separate `StateFlow` instead, because ~15 tests compare whole states and `Retrying` replaces `Sending` mid-SOS.) |
 
 Tests: factory fields correct (seconds, not millis); `DeviceIdRepositoryTest` with `FakeDataStore` (same id twice,
 survives a new repository on the same store); `SosViewModelTest` additions: packet present when there is a fix, null

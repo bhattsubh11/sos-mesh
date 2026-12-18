@@ -8,5 +8,6 @@ Please do **not** open a public issue for security problems. Contact the maintai
 
 ## Known limitations (demo stage)
 - SOS messages are sent as plain-text SMS; location is not encrypted.
-- Nearby/offline packets (planned) are neither encrypted nor signed yet.
+- The 22-byte SOS packet (`SosPacket`, built since Day 6, not sent anywhere yet) is neither encrypted nor signed. Once it is sent to nearby phones (planned), anyone in range could read it, and anyone could forge one.
+- The packet carries a random sender id that never changes, so a listener could recognise alerts from the same phone. It is not the phone number.
 - No secrets, API keys, or signing keys belong in this repository.
