@@ -80,5 +80,40 @@ Tests pass (20) and the app installs on the phone. The full on-phone checklist h
 - **Still untested:** dual-SIM "ask every time", and Android's "Restricted setting" for APKs installed outside the Play Store (the screen explains how to allow it).
 - Real texts cost money. Test with your own second number only.
 
-## Days 5-7: PLANNED
-5 automatic 30 s retry (the sent-status check was done in Day 4) | 6 `SosPacket` + tests + polish | 7 (stretch) Nearby Connections. Later ideas: `FUTURE_DESIGN.md`.
+## Day 5: Automatic retry (MVVM, 3 cycles): DONE 2026-12-19 (commit b35c17d)
+78 tests pass (29 new), lint passes, and the user confirmed it works on the real phone (Motorola Edge 60 Pro, Android 17). When some texts fail, the app retries only those contacts every 30 s, up to 5 attempts in total (the first send counts), until they are sent, the attempts run out, or the user presses Stop.
+
+### Cycle 1: Model
+- **Built:** `SmsRetryPolicy` (30 s delay, 5 attempts, `shouldRetry`, `retriesLeft`, `stillUnsent`) and `SmsRetryPolicyTest` (12 tests). No Android or coroutine code in it.
+- **Concepts learned:** keep the RULES (a plain class a test can call) apart from the WAITING (coroutines); constructor parameters with defaults let tests build a different policy; `require(...)` rejects settings that could never work.
+
+### Cycle 2: ViewModel
+- **Built:** `SosState.Retrying(secondsLeft, attempt, maxAttempts, total, unsent)`; `send()` now loops: first send, then wait 30 s and resend only to the unsent contacts with the same text; `stopRetrying()` ends in the result screen; 17 new `SosViewModelTest` tests with fake time.
+- **Concepts learned:** a new case in a `sealed interface` makes every `when` that uses it stop compiling until it is handled (the compiler finds every place for you); one coroutine `Job` can hold the whole flow (send, wait, resend), so one `cancel()` stops it all; a mutation check (break the code on purpose, see tests fail) proves tests can fail.
+
+### Cycle 3: View
+- **Built:** `SosRetryingScreen` ("Retrying in N s...", who is still waiting, attempt number, "keep this screen open", grey "Stop retrying" button) and `QuietBigButton`; `MainActivity` draws it and Back stops retrying. After the last attempt the existing "SOS was not sent" screen with the "Message <name>" buttons appears.
+- **Concepts learned:** the screen only DRAWS state (no timers in the View); `secondsLeft = 0` is a state value, not a separate screen, so Stop stays available while a try is running; checking a real screen on the emulator catches what unit tests cannot.
+
+### How to verify
+`gradlew testDebugUnitTest assembleDebug lintDebug` (78 tests pass). On the phone, use only your own second number as the contact:
+1. Airplane mode on, press SOS: "Retrying in N s..." appears. Stop retrying: "SOS was not sent" with the Message button.
+2. Again, but turn airplane mode off during a wait: "SOS sent" after the next try, and exactly one text arrives.
+3. Again, press Back while retrying: same result screen as Stop.
+4. Optional: leave airplane mode on and let all 5 attempts run out (about 2.5 minutes, up to about 4.5 if Android is slow to answer).
+
+On the emulator (no real texts): `adb -s emulator-5554 shell appops set --uid com.sosmesh.app SEND_SMS ignore` makes every send fail with code 1. Fake contacts can be put in by writing the DataStore file `files/datastore/contacts.preferences_pb` with `run-as` (a protobuf holding the key `contacts_json`), instead of driving the contact picker.
+
+### Gotchas / errors hit
+- **Adding a state broke `MainActivity` at compile time.** Kotlin requires a `when` on a sealed type to handle every case. Cycle 2 needed a temporary placeholder screen (and Back wired to stop) so the app stayed usable; Cycle 3 replaced it.
+- **An existing test had to change.** `oneFailedMessageDoesNotStopTheOthers` expected "Done" right after a failure; now a failure means `Retrying`, and the "ends in Done" case is covered by the attempts-run-out test.
+- **An extra parameter on `BigButton` would have broken callers** that pass the click as the 2nd argument. Fix: a separate `QuietBigButton` and the old function untouched.
+- **New tests passed on the first run, so a deliberate bug was added to prove they can fail** (retry texted everyone instead of only the unsent): 4 tests failed, then it was reverted.
+- **Retrying does not stop the moment the app goes to the background.** An early note said it did; the ViewModel keeps running until Android freezes or kills the app. It is only guaranteed while the app is in front (no foreground service, out of scope).
+- **With a phone AND an emulator attached, adb says "more than one device/emulator".** Always pass `-s <serial>`; this also keeps test taps off the real phone. In Git Bash, quote a Windows path that contains a space, or the shell splits it and runs the wrong thing.
+- **A UI text dump (`uiautomator dump`) can come back empty while a screen animates**; a screenshot works instead.
+- **Still untested:** dual-SIM "ask every time"; the "Trying again now..." spinner was not seen on screen (the emulator refuses instantly, so it flashes by; the ViewModel tests cover that state); very large font sizes.
+- Real texts cost money. Test with your own second number only.
+
+## Days 6-7: PLANNED
+6 `SosPacket` + tests + polish | 7 (stretch) Nearby Connections. Later ideas: `FUTURE_DESIGN.md`.

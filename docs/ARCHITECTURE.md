@@ -1,6 +1,6 @@
 # Architecture (MVVM)
 
-Last updated: 2026-12-18 (Day 4 done: countdown, cancel, send SMS; commit e7b708d). Later ideas: `FUTURE_DESIGN.md`.
+Last updated: 2026-12-19 (Day 5 done: automatic retry of failed texts; commit b35c17d). Later ideas: `FUTURE_DESIGN.md`.
 
 ## Layers: each layer only talks to the one below it
 ```
@@ -14,7 +14,7 @@ View (Compose screens)  ->  ViewModel (UI state + actions)  ->  Repository (data
 ## Files
 | Path (under `app/src/main/java/com/sosmesh/app/`) | Layer | Job | Status |
 |---|---|---|---|
-| `MainActivity.kt` | View host | Single Activity; edge-to-edge, creates the ViewModels and permission launchers, picks the screen from the SOS state, Back cancels an SOS, screen stays on during an SOS | built |
+| `MainActivity.kt` | View host | Single Activity; edge-to-edge, creates the ViewModels and permission launchers, picks the screen from the SOS state, Back cancels an SOS before it is sent and stops the retrying afterwards, screen stays on during an SOS | built |
 | `ui/SosScreen.kt` | View | Home: red SOS button (starts the SOS), contact chip, no-contacts warning | built |
 | `ui/ContactsScreen.kt` | View | Import button, error banner, contact cards, empty state | built |
 | `ui/PickPhoneNumberContract.kt` | View (system glue) | Opens Android's picker on phone numbers, returns the chosen Uri | built |
@@ -33,18 +33,18 @@ View (Compose screens)  ->  ViewModel (UI state + actions)  ->  Repository (data
 | `util/MapsLink.kt` | Util | Builds the Google Maps link (always dot decimals) | built |
 | `util/Permissions.kt` | Util | Location and SMS permission lists and checks; `canTrySms` (SEND_SMS only) gates the SOS | built |
 | `util/SosMessage.kt` | Util | Builds the SOS text: fresh link, last-known link, or "location not available" | built |
-| `ui/SosViewModel.kt` | ViewModel | `SosState` state machine: countdown, cancel, locate, send to all contacts in parallel, collect the unsent ones | built |
+| `ui/SosViewModel.kt` | ViewModel | `SosState` state machine: countdown, cancel, locate, send to all contacts in parallel, then (Day 5) the `Retrying` state: wait 30 s, resend only to the unsent contacts with the same text, `stopRetrying()` | built |
 | `ui/SosLayout.kt` | View | Shared SOS screen layout: content on top, big buttons at the bottom | built |
 | `ui/CountdownScreen.kt` | View | Red 5-second countdown with a large CANCEL button | built |
 | `ui/NoLocationScreen.kt` | View | "Location not available": send without location, try again, cancel, 10 s timer | built |
-| `ui/SosResultScreen.kt` | View | Sending, "SOS sent" / "SOS was not sent" with a "Message <name>" button per unsent contact, and the blocked screen | built |
+| `ui/SosResultScreen.kt` | View | Sending, "Retrying in N s..." with a Stop button (who is still waiting, attempt number), "SOS sent" / "SOS was not sent" with a "Message <name>" button per unsent contact, and the blocked screen | built |
 | `sms/SmsSender.kt` | Model / interface | `send(phone, message)`: true only if the phone reported the text as sent | built |
 | `sms/AndroidSmsSender.kt` | System wrapper | `SmsManager` send, waits up to 30 s for the sent result of every part, logs failures under tag `SosSms` | built |
-| `sms/SmsRetryPolicy.kt` | Logic | Automatic 30 s retry | planned (Day 5) |
+| `sms/SmsRetryPolicy.kt` | Model / rules | Retry rules only: 30 s between tries, 5 attempts (first send counts), `shouldRetry`, `retriesLeft`, `stillUnsent`. No Android or coroutine code | built |
 | `packet/SosPacket.kt` | Model | 22-byte binary packet, future sealed payload slot | planned (Day 6) |
 | `nearby/NearbySos.kt` | System wrapper | Nearby Connections (stretch) | planned (Day 7) |
 
-Tests (`app/src/test/...`, 49 total): `ContactValidatorTest` (6), `ContactsRepositoryTest` (6), `ContactsViewModelTest` (8), `LocationViewModelTest` (6), `MapsLinkTest` (5), `SosMessageTest` (4), `SosViewModelTest` (14, with its own `FakeSmsSender`), shared `FakeDataStore` and `FakeLocationProvider`.
+Tests (`app/src/test/...`, 78 total): `ContactValidatorTest` (6), `ContactsRepositoryTest` (6), `ContactsViewModelTest` (8), `LocationViewModelTest` (6), `MapsLinkTest` (5), `SmsRetryPolicyTest` (12), `SosMessageTest` (4), `SosViewModelTest` (31, with its own `FakeSmsSender` that can fail one contact or everyone), shared `FakeDataStore` and `FakeLocationProvider`.
 
 ## Key decisions (with why)
 - **Package `com.sosmesh.app`, minSdk 26, compile/target SDK 36.**
@@ -65,6 +65,14 @@ Tests (`app/src/test/...`, 49 total): `ContactValidatorTest` (6), `ContactsRepos
 - **SOS flow rules:** 5 s countdown, Back or CANCEL stops it and sends nothing; no GPS fix gives a 10 s screen, then the SOS is sent with "location not available"; no contacts means no countdown; no SMS permission means a clear "nothing can be sent" screen.
 - **Screen stays on during an SOS** (`keepScreenOn`), so the countdown and result are not missed.
 - **Never swallow an error silently**: the first Day 4 phone failure was hidden by a broad `catch`. Failures are logged under tag `SosSms`.
+- **Retry rules live in `SmsRetryPolicy`, the waiting lives in the ViewModel.** The policy is plain Kotlin with no clock, so its rules are tested in milliseconds; the ViewModel tests use fake time. The numbers are constructor parameters, so tests (and later changes) can use other values.
+- **5 attempts in total, and the first send counts** (first send + 4 retries, 30 s after an attempt finishes). So the screen's "Attempt 2 of 5" is true. Best case about 2 minutes of waiting; worst case about 4.5 minutes, because Android can take up to 30 s to answer a send that is failing.
+- **Only the unsent contacts are retried, with the text built once.** Texting someone who already got the SOS again would scare them and cost money; and one message text means nobody receives two different versions.
+- **The retry loop runs inside the one SOS job.** `cancel()` and the "second tap is ignored" guard already work on that job, so retrying needs no new way to stop and cannot start a second SOS.
+- **`Retrying` stays on screen while a try waits for Android** (`secondsLeft = 0` means "trying now"), so the Stop button never disappears when it is most needed.
+- **Stop and Back end retrying and go to the result screen** (`Done` with the "Message <name>" buttons), not back to home: the person must still see who did not get the SOS, and the buttons stay the backup. `dismiss()` ignores a tap while retrying; `cancel()` still returns to Idle.
+- **Retrying is only guaranteed while the app is open and in front.** It runs in `viewModelScope`, so it may keep going for a while in the background, but Android can freeze or kill the app at any moment. A foreground service would fix that and is out of scope.
+- **Known limits of retrying:** a text already handed to Android when Stop is pressed cannot be recalled (that contact shows as "not confirmed"); and if Android never answers within 30 s the send counts as failed, so a retry could text that contact a second time.
 
 ## Out of scope (do not block later)
 Background/foreground service, Firebase/server, multi-hop mesh, carrier mode, encryption/signing, iPhone, silent triggers, "who's nearest".
@@ -72,5 +80,5 @@ Background/foreground service, Firebase/server, multi-hop mesh, carrier mode, en
 ## UI design reference
 Stitch screens live in `UI design/`. Open the matching HTML before building a screen; rebuild it in Compose.
 - Done: theme (`ui/theme/`), home (ready / not ready), trusted contacts (list / empty / error).
-- Done on Day 3: permissions setup (location only). Done on Day 4: permissions now also ask for SMS; countdown, location not available, sending, SOS sent / not sent and blocked screens. Later: nearby alert (Day 7).
+- Done on Day 3: permissions setup (location only). Done on Day 4: permissions now also ask for SMS; countdown, location not available, sending, SOS sent / not sent and blocked screens. Done on Day 5: the "Retrying in N s..." screen (no Stitch design exists for it; built from the sending screen and the warning style, so the look and wording are open to change). Later: nearby alert (Day 7).
 - Fonts Overpass and Source Sans 3 are bundled in `res/font` (SIL OFL, licences in `assets/licenses`).
