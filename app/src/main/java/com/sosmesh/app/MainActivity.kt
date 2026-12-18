@@ -8,6 +8,7 @@ import com.sosmesh.app.ui.NoLocationScreen
 import com.sosmesh.app.ui.SendingScreen
 import com.sosmesh.app.ui.SosBlockedScreen
 import com.sosmesh.app.ui.SosResultScreen
+import com.sosmesh.app.ui.SosRetryingScreen
 import com.sosmesh.app.ui.SosState
 import com.sosmesh.app.ui.SosViewModel
 import com.sosmesh.app.ui.BlockReason
@@ -125,10 +126,12 @@ private fun AppRoot() {
     // An SOS takes over the whole app: while it is not Idle, we draw it instead of the normal screens.
     if (sosActive) {
         // Back = Cancel before sending. While sending it does nothing: closing the app then would
-        // stop the remaining messages. On a result screen it just closes the result.
+        // stop the remaining messages. While retrying it stops the retrying (and shows who is unsent).
+        // On a result screen it just closes the result.
         BackHandler {
             when (sosState) {
                 is SosState.Countdown, SosState.Locating, is SosState.NoLocation -> sosViewModel.cancel()
+                is SosState.Retrying -> sosViewModel.stopRetrying()
                 else -> sosViewModel.dismiss()
             }
         }
@@ -144,6 +147,16 @@ private fun AppRoot() {
                 onCancel = sosViewModel::cancel,
             )
             SosState.Sending -> SendingScreen()
+            // Stop and Back both call stopRetrying(), which ends in the result screen below (Done).
+            is SosState.Retrying -> SosRetryingScreen(
+                secondsLeft = sos.secondsLeft,
+                attempt = sos.attempt,
+                maxAttempts = sos.maxAttempts,
+                total = sos.total,
+                unsent = sos.unsent,
+                phoneAccessMissing = !hasSms,
+                onStop = sosViewModel::stopRetrying,
+            )
             is SosState.Done -> SosResultScreen(
                 total = sos.total,
                 failed = sos.failed,

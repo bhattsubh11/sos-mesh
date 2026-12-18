@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +32,47 @@ fun SendingScreen() {
             Title("Sending your SOS...")
         },
         buttons = {},
+    )
+}
+
+// VIEW: some texts failed and the app is sending them again by itself (no design exists for this screen,
+// so it reuses the look of "Sending" and the warning style of "Location not available").
+// It only DRAWS the state: the waiting, counting and sending all happen in the ViewModel.
+@Composable
+fun SosRetryingScreen(
+    secondsLeft: Int,
+    attempt: Int,
+    maxAttempts: Int,
+    total: Int,
+    unsent: UnsentSms,
+    phoneAccessMissing: Boolean,
+    onStop: () -> Unit,
+) {
+    // secondsLeft == 0 is the ViewModel's way of saying "the try is running right now".
+    val tryingNow = secondsLeft == 0
+    SosLayout(
+        content = {
+            // A spinner only while something is really happening; while we wait, a calm warning icon,
+            // so the screen never pretends to be busy.
+            if (tryingNow) CircularProgressIndicator() else StatusIcon(R.drawable.ic_warning, Warning)
+            Title(if (tryingNow) "Trying again now..." else "Retrying in $secondsLeft s...")
+            // Same honest wording as the result screen: we know the phone did not CONFIRM the text, no more.
+            Body(
+                if (unsent.contacts.size == total) "Your phone did not confirm any message."
+                else "${unsent.contacts.size} of $total messages were not confirmed as sent."
+            )
+            Body("Still waiting: ${unsent.contacts.joinToString(", ") { it.name }}")
+            Body("Attempt $attempt of $maxAttempts")
+            // The limit, in plain words: there is no background service, so the retries are only sure
+            // to run while this screen is in front.
+            Body("Keep this screen open. Retrying only works while SOS Mesh is open.")
+            if (phoneAccessMissing) Body("Some phones also need Phone access to send. Tap Stop to fix it.")
+        },
+        buttons = {
+            // Quieter than a red button: Stop only ends the AUTOMATIC retrying. It leads to the result
+            // screen with the "Message <name>" buttons, so nobody is left without a way to send.
+            QuietBigButton("Stop retrying", onStop)
+        },
     )
 }
 
@@ -119,5 +161,21 @@ private fun BigButton(label: String, onClick: () -> Unit) {
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
         shape = MaterialTheme.shapes.large,
+    ) { Text(label) }
+}
+
+// Same size as BigButton, but grey instead of red: for an action that should be easy to find
+// without looking like the main one. A separate function (not an extra parameter) so the existing
+// BigButton calls, some of which pass the click as the 2nd argument, stay exactly as they were.
+@Composable
+private fun QuietBigButton(label: String, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        shape = MaterialTheme.shapes.large,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ),
     ) { Text(label) }
 }

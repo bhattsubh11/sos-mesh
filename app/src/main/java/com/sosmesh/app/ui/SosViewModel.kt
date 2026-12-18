@@ -11,6 +11,7 @@ import com.sosmesh.app.location.FusedLocationProvider
 import com.sosmesh.app.location.LocationFix
 import com.sosmesh.app.location.LocationProvider
 import com.sosmesh.app.sms.AndroidSmsSender
+import com.sosmesh.app.sms.SmsRetryPolicy
 import com.sosmesh.app.sms.SmsSender
 import com.sosmesh.app.util.SosMessage
 import kotlinx.coroutines.Job
@@ -32,24 +33,44 @@ data class UnsentSms(val contacts: List<Contact>, val message: String)
 // STATE MACHINE: the SOS is always in exactly ONE of these situations, and the screen just draws it.
 //
 //   Idle -> Countdown -> (Locating) -> Sending -> Done
-//                            |             ^
-//                            +-> NoLocation+
+//                            |           |  ^      ^
+//                            +-> NoLocation+  |      |
+//                                       some failed  |
+//                                             v      |
+//                                          Retrying -+  (all sent, attempts used up, or Stop)
 sealed interface SosState {
     data object Idle : SosState
     data class Countdown(val secondsLeft: Int, val contactCount: Int) : SosState
     data object Locating : SosState                              // countdown over, GPS still searching
     data class NoLocation(val autoSendIn: Int) : SosState
     data object Sending : SosState
+
+    // Some texts failed and we are about to send them again. Only the people in `unsent` are tried again.
+    //  - attempt: the number of the NEXT try (2 = the first retry). maxAttempts counts the first send too.
+    //  - secondsLeft: counts down to that try. 0 means the try is running right now, waiting for Android.
+    //  - total: everyone who was meant to get the SOS, so the screen can say how many are already done.
+    data class Retrying(
+        val secondsLeft: Int,
+        val attempt: Int,
+        val maxAttempts: Int,
+        val total: Int,
+        val unsent: UnsentSms,
+    ) : SosState {
+        val tryingNow: Boolean get() = secondsLeft == 0
+    }
+
     // "Done" means every send has an answer. Sent is NOT "delivered". unsent is null when all were sent.
     data class Done(val total: Int, val failed: Int, val unsent: UnsentSms? = null) : SosState
     data class Blocked(val reason: BlockReason) : SosState
 }
 
-// The three things it needs are passed in ("injected"), so tests can pass fakes: no real GPS, no real SMS.
+// The things it needs are passed in ("injected"), so tests can pass fakes: no real GPS, no real SMS,
+// and a retry policy with the same numbers the app uses unless a test wants different ones.
 class SosViewModel(
     private val repository: ContactsRepository,
     private val location: LocationProvider,
     private val sms: SmsSender,
+    private val retryPolicy: SmsRetryPolicy = SmsRetryPolicy(),
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<SosState>(SosState.Idle)
@@ -100,7 +121,20 @@ class SosViewModel(
         job = viewModelScope.launch { send(fix = null) }
     }
 
-    // Closes the result or "blocked" message. A running SOS can only be stopped with cancel().
+    // The Stop button (and Back) while retrying. It ends the AUTOMATIC retrying only: we do not go back to Idle,
+    // because the person must still see who did not get the SOS, with the "Message <name>" buttons as the backup.
+    // The state check ignores a tap that arrives just after the retrying ended by itself.
+    //
+    // One honest limit: a text already handed to Android when Stop is pressed cannot be taken back, and we
+    // will not hear its answer. That contact is shown as "not confirmed", which is the truth.
+    fun stopRetrying() {
+        val retrying = _state.value as? SosState.Retrying ?: return
+        job?.cancel() // stops the waiting AND any try that is waiting for Android's answer
+        _state.value = result(retrying.total, retrying.unsent.contacts, retrying.unsent.message)
+    }
+
+    // Closes the result or "blocked" message. A running SOS (including retrying) is ended with cancel()
+    // or stopRetrying(), never with this: so a stray tap cannot hide a screen that is still working.
     fun dismiss() {
         if (_state.value is SosState.Done || _state.value is SosState.Blocked) {
             _state.value = SosState.Idle
@@ -133,20 +167,56 @@ class SosViewModel(
         send(fix)
     }
 
+    // The first send, then (if some failed) the automatic retries, all inside the ONE SOS job.
+    // Why the same job: cancel() and the "second tap is ignored" check already work on it,
+    // so retrying needs no new way to stop it and cannot start a second SOS by accident.
     private suspend fun send(fix: LocationFix?) {
         _state.value = SosState.Sending
+        // Built ONCE. Every retry sends exactly this text, so a contact never gets two different messages.
         val message = SosMessage.build(fix)
-        // "async" sends to everyone AT ONCE: on a weak signal, one slow message must not delay the others.
-        val results = coroutineScope {
-            contacts.map { async { it to sms.send(it.phone, message) } }.awaitAll()
+
+        var unsent = sendTo(contacts, message)
+        var attemptsMade = 1 // the first send counts
+        while (retryPolicy.shouldRetry(attemptsMade, unsent.size)) {
+            val attempt = attemptsMade + 1
+            waitForNextTry(attempt, unsent, message)
+            unsent = sendTo(unsent, message) // ONLY the people still waiting: nobody gets the SOS twice
+            attemptsMade = attempt
         }
-        val notSent = results.filterNot { (_, sent) -> sent }.map { (contact, _) -> contact }
-        _state.value = SosState.Done(
-            total = contacts.size,
-            failed = notSent.size,
-            unsent = if (notSent.isEmpty()) null else UnsentSms(notSent, message),
-        )
+        _state.value = result(contacts.size, unsent, message)
     }
+
+    // "async" sends to everyone AT ONCE: on a weak signal, one slow message must not delay the others.
+    // Returns the people the phone did NOT confirm; the policy decides who counts as unsent.
+    private suspend fun sendTo(recipients: List<Contact>, message: String): List<Contact> {
+        val results = coroutineScope {
+            recipients.map { async { it to sms.send(it.phone, message) } }.awaitAll()
+        }
+        return retryPolicy.stillUnsent(results)
+    }
+
+    // Counts down to the next try, one state per second, like the SOS countdown does.
+    private suspend fun waitForNextTry(attempt: Int, unsent: List<Contact>, message: String) {
+        // Built once, not every second: the list does not change while we wait.
+        val waiting = UnsentSms(unsent, message)
+        fun retryingIn(secondsLeft: Int) =
+            SosState.Retrying(secondsLeft, attempt, retryPolicy.maxAttempts, contacts.size, waiting)
+
+        for (secondsLeft in retryPolicy.delaySeconds downTo 1) {
+            _state.value = retryingIn(secondsLeft)
+            delay(1000)
+        }
+        // 0 = "trying now". We stay in Retrying (not Sending) so the Stop button stays on screen while
+        // Android takes up to 30 s to answer. Otherwise Stop would vanish exactly when it is needed.
+        _state.value = retryingIn(0)
+    }
+
+    // The ending of every SOS, whether the attempts ran out, all were sent, or the user pressed Stop.
+    private fun result(total: Int, unsent: List<Contact>, message: String) = SosState.Done(
+        total = total,
+        failed = unsent.size,
+        unsent = if (unsent.isEmpty()) null else UnsentSms(unsent, message),
+    )
 
     companion object {
         const val COUNTDOWN_SECONDS = 5
