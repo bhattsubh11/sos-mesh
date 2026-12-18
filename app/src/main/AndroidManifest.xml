@@ -7,6 +7,16 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
+    <!-- SMS: also "dangerous", so the app must ask while running (the screen for that is Cycle 3). -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Some makers (Motorola, found on an Edge 60 Pro) check something about the phone before sending, and
+         refuse with a SecurityException unless the app may read phone state. It does NOT allow making calls. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- SEND_SMS normally implies "phones only". required="false" still allows install on a tablet. -->
+    <uses-feature
+        android:name="android.hardware.telephony"
+        android:required="false" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

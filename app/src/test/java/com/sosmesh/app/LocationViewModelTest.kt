@@ -1,10 +1,8 @@
 package com.sosmesh.app
 
 import com.sosmesh.app.location.LocationFix
-import com.sosmesh.app.location.LocationProvider
 import com.sosmesh.app.ui.LocationStatus
 import com.sosmesh.app.ui.LocationViewModel
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -14,13 +12,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
-
-// A pretend GPS that the test controls: it can be "off", and it answers only when we tell it to.
-private class FakeLocationProvider(var enabled: Boolean = true) : LocationProvider {
-    var answer = CompletableDeferred<LocationFix?>()
-    override fun isLocationEnabled() = enabled
-    override suspend fun currentFix() = answer.await()
-}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LocationViewModelTest {

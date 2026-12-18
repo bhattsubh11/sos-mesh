@@ -44,4 +44,5 @@ Tests pass (20) and the app installs on the phone. The full on-phone checklist h
 - **Gotchas / errors hit:** Studio showed "unsupported binary format" and false red errors because the project used a newer Kotlin than Studio's bundled 2.1.21; set Kotlin to 2.1.21.
 
 ## Days 4-7: PLANNED
+Day 4 has a detailed cycle plan: `DAY4_PLAN.md`.
 4 countdown/cancel/SMS | 5 sent-status check + 30 s retry | 6 `SosPacket` + tests + polish | 7 (stretch) Nearby Connections. Details in the approved plan. Later ideas: `FUTURE_DESIGN.md`.

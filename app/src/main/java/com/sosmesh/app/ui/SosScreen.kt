@@ -30,12 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -51,7 +46,7 @@ import com.sosmesh.app.ui.theme.Warning
 import com.sosmesh.app.ui.theme.WarningContainer
 
 // VIEW: the home screen (design: home_ready.html / home_not_ready.html).
-// The SOS button still does nothing real: countdown + SMS arrive on Day 4.
+// The SOS button only reports the tap; SosViewModel decides what happens next.
 // The "GPS ready" chip appears ONLY when we really hold a fresh position: a safety app must never
 // claim something is ready without checking.
 @OptIn(ExperimentalLayoutApi::class) // FlowRow is still marked experimental
@@ -62,10 +57,8 @@ fun SosScreen(
     onOpenContacts: () -> Unit,
     locationStatus: LocationStatus,
     onLocationAction: () -> Unit,   // tap on the location chip: fix whatever is wrong, or retry
-    onShowMyLocation: () -> Unit,
+    onSos: () -> Unit,
 ) {
-    var pressed by remember { mutableStateOf(false) } // temporary demo state, replaced by SosViewModel on Day 4
-
     // BoxWithConstraints tells us the screen height, so the content can be AT LEAST that tall:
     // header at the top, button in the middle, contacts button at the bottom. If it does not fit
     // (small phone, huge fonts) it simply scrolls instead of being cut off.
@@ -111,7 +104,7 @@ fun SosScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Button(
-                        onClick = { pressed = !pressed },
+                        onClick = onSos,
                         modifier = Modifier.size(240.dp),
                         shape = CircleShape,
                         elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
@@ -132,14 +125,10 @@ fun SosScreen(
                     }
                 }
                 Text(
-                    text = if (pressed) "Demo only - nothing is sent yet" else "Tap for help",
+                    text = "Tap for help",
                     style = MaterialTheme.typography.titleLarge,
                     textAlign = TextAlign.Center,
                 )
-                // TEMPORARY (Day 3): lets you check the position is right. Day 4's SOS flow replaces it.
-                if (locationStatus is LocationStatus.Ready) {
-                    TextButton(onClick = onShowMyLocation) { Text("Show my location in Maps") }
-                }
             }
 
             // --- Footer ---
